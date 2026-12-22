@@ -1,0 +1,127 @@
+services:
+  # ИНФРАСТРУКТУРА
+  # База данных для USER-SERVICE (Профиль и счета)
+  user-postgres:
+    image: postgres:16-alpine
+    container_name: ab-user-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: super_secret_password
+      POSTGRES_DB: users_db
+    volumes:
+      - user_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d users_db" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Полностью изолированная база данных для LOAN-PROCESSING (Кредитное ядро)
+  loan-postgres:
+    image: postgres:16-alpine
+    container_name: ab-loan-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: super_secret_password
+      POSTGRES_DB: loans_db
+    volumes:
+      - loan_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d loans_db" ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Брокер сообщений Apache Kafka (KRaft mode)
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: ab-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
+      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093,PLAINTEXT_HOST://0.0.0.0:9092'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_LOG_DIRS: '/tmp/kraft-combined-logs'
+      CLUSTER_ID: 'MkU3OEVBNTcwNTJENDM2Qk'
+
+  # Веб-панель для визуального контроля очередей Kafka
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: ab-kafka-ui
+    ports:
+      - "8080:8080"
+    environment:
+      DYNAMIC_CONFIG_ENABLED: 'true'
+      KAFKA_CLUSTERS_0_NAME: 'ab-bank-cluster'
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: 'kafka:29092'
+    depends_on:
+      - kafka
+
+  # МИКРОСЕРВИСЫ AB BANK
+  user-service:
+    build:
+      context: .
+      args:
+        MODULE_NAME: user-service
+    container_name: ab-user-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://user-postgres:5432/users_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      user-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    restart: on-failure
+
+  scoring-conveyor:
+    build:
+      context: .
+      args:
+        MODULE_NAME: scoring-conveyor
+    container_name: ab-scoring-conveyor
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      - kafka
+    restart: on-failure
+
+  loan-processing:
+    build:
+      context: .
+      args:
+        MODULE_NAME: loan-processing
+    container_name: ab-loan-processing
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://loan-postgres:5432/loans_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      loan-postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    restart: on-failure
+
+volumes:
+  user_pgdata:
+  loan_pgdata:

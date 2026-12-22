@@ -1,0 +1,54 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: user-service
+  threads:
+    virtual:
+      enabled: true # Включаем виртуальные потоки Java 21 для входящих HTTP-запросов
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/users_db
+    username: postgres
+    password: super_secret_password
+    driver-class-name: org.postgresql.Driver
+    # Финтех-настройка пула соединений (HikariCP)
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 30000
+      connection-timeout: 20000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate # Строго validate! Базу меняет только Liquibase
+    show-sql: false # На проде выключаем, чтобы не засорять консоль тяжелым текстом
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          batch_size: 50 # Подготовка к пакетной обработке данных
+
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    enabled: true
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: user-service-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "*"
+        spring.json.value.default.type: ru.anbn.credit.users.domain.event.LoanActivatedEvent
+
+# Настройка красивого логирования в консоль
+logging:
+  level:
+    root: INFO
+    ru.anbn.credit: DEBUG # Мой код логируем детально
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
